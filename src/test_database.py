@@ -653,3 +653,136 @@ class TestSleepDatabase(unittest.TestCase):
         cur.execute("PRAGMA user_version")
         version = cur.fetchone()[0]
         self.assertEqual(version, SCHEMA_VERSION)
+
+
+class TestSharedDatabaseImport(unittest.TestCase):
+    """Test importing capture history from the shared (systemd hook) database"""
+
+    def setUp(self):
+        import tempfile  # pylint: disable=import-outside-toplevel
+
+        self.tmpdir = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
+        self.shared = os.path.join(self.tmpdir.name, "shared", "data.db")
+        self.user = os.path.join(self.tmpdir.name, "user", "data.db")
+        self.patcher = patch("amd_debug.database.SHARED_DATABASE_PATH", self.shared)
+        self.patcher.start()
+        self.timestamp = datetime(2026, 1, 2, 3, 4, 5)
+
+    def tearDown(self):
+        self.patcher.stop()
+        self.tmpdir.cleanup()
+
+    def _populate_shared(self):
+        """Write a capture into the shared database like the hook would"""
+        db = SleepDatabase(dbf=self.shared)
+        db.start_cycle(self.timestamp)
+        db.record_prereq("prereq message", "✅")
+        db.record_debug("debug message", 6)
+        db.record_debug("another debug message", 3)
+        db.record_cycle_data("cycle data message", "○")
+        db.record_cycle(
+            requested_duration=10, kernel_duration=1.0, hw_sleep_duration=2.0
+        )
+        db.record_battery_energy("BAT0", 1000, 2000, "µWh")
+        db.record_power_rail_energy("VDD", 100.0, 1.0)
+        db.record_s0ix_baseline(123, "{}")
+        db.record_pci_power_state({"0000:00:00.0": ("driver", "suspended", "1")})
+        db.triage_start("stage", boot_id="boot", fmt="txt")
+        db.sync()
+        del db
+
+    @staticmethod
+    def _count(path, table):
+        import sqlite3  # pylint: disable=import-outside-toplevel
+
+        conn = sqlite3.connect(path)
+        try:
+            return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        finally:
+            conn.close()
+
+    def test_import_copies_capture_tables(self):
+        """Test all capture tables are imported and persisted into the user database"""
+        from amd_debug.database import SHARED_TABLES  # pylint: disable=import-outside-toplevel
+
+        self._populate_shared()
+        db = SleepDatabase(dbf=self.user)
+        del db
+        for table in SHARED_TABLES:
+            with self.subTest(table=table):
+                self.assertGreater(self._count(self.shared, table), 0)
+                self.assertEqual(
+                    self._count(self.user, table), self._count(self.shared, table)
+                )
+        # Triage sessions are per-database and must not be imported
+        self.assertEqual(self._count(self.shared, "triage"), 1)
+        self.assertEqual(self._count(self.user, "triage"), 0)
+
+    def test_import_is_idempotent(self):
+        """Test reopening the user database does not duplicate imported rows"""
+        self._populate_shared()
+        db = SleepDatabase(dbf=self.user)
+        del db
+        db = SleepDatabase(dbf=self.user)
+        del db
+        self.assertEqual(self._count(self.user, "debug"), 2)
+        self.assertEqual(self._count(self.user, "cycle"), 1)
+
+    def test_import_reports_cycles(self):
+        """Test the imported capture shows up through the report helpers"""
+        self._populate_shared()
+        db = SleepDatabase(dbf=self.user)
+        self.assertEqual(len(db.report_cycle(self.timestamp)), 1)
+        self.assertEqual(len(db.report_debug(self.timestamp)), 2)
+        self.assertEqual(len(db.report_prereq(self.timestamp)), 1)
+
+    def test_import_skipped_for_shared_database(self):
+        """Test opening the shared database itself does not import from itself"""
+        self._populate_shared()
+        db = SleepDatabase(dbf=self.shared)
+        del db
+        self.assertEqual(self._count(self.shared, "debug"), 2)
+        self.assertEqual(self._count(self.shared, "cycle"), 1)
+
+    def test_import_skipped_without_shared_database(self):
+        """Test a missing shared database is not an error"""
+        db = SleepDatabase(dbf=self.user)
+        self.assertEqual(self._count(self.user, "debug"), 0)
+        del db
+
+    def test_import_handles_schema_skew(self):
+        """Test importing from a shared database with older or missing tables"""
+        import sqlite3  # pylint: disable=import-outside-toplevel
+
+        os.makedirs(os.path.dirname(self.shared))
+        conn = sqlite3.connect(self.shared)
+        # debug table from before the priority column existed, no other tables
+        conn.execute(
+            "CREATE TABLE debug (t0 INTEGER, id INTEGER, message TEXT, PRIMARY KEY(t0, id))"
+        )
+        conn.execute("INSERT INTO debug VALUES (1, 0, 'old message')")
+        conn.commit()
+        conn.close()
+        db = SleepDatabase(dbf=self.user)
+        del db
+        self.assertEqual(self._count(self.user, "debug"), 1)
+        self.assertEqual(self._count(self.user, "cycle"), 0)
+
+    def test_import_after_migration(self):
+        """Test the import works when the user database needed a schema migration"""
+        import sqlite3  # pylint: disable=import-outside-toplevel
+
+        self._populate_shared()
+        # Create a schema 4 user database so migrate() runs its UPDATE statements
+        os.makedirs(os.path.dirname(self.user))
+        conn = sqlite3.connect(self.user)
+        conn.execute(
+            "CREATE TABLE debug (t0 INTEGER, id INTEGER, message TEXT, PRIMARY KEY(t0, id))"
+        )
+        conn.execute("PRAGMA user_version = 4")
+        conn.commit()
+        conn.close()
+        db = SleepDatabase(dbf=self.user)
+        del db
+        self.assertEqual(self._count(self.user, "debug"), 2)
+        self.assertEqual(self._count(self.user, "cycle"), 1)

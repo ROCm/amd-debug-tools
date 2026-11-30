@@ -13,6 +13,25 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 6
 
+# Database written by the systemd hook (runs as root) that per-user databases
+# import capture history from
+SHARED_DATABASE_PATH = os.path.join("/", "var", "lib", "amd-s2idle", "data.db")
+
+# Capture tables that are imported from the shared database into a user
+# database.  The triage tables are intentionally excluded: they track
+# interactive sessions keyed by autoincrement ids that are only meaningful
+# within the database that created them.
+SHARED_TABLES = (
+    "prereq_data",
+    "debug",
+    "cycle",
+    "cycle_data",
+    "battery",
+    "power_rails",
+    "s0ix",
+    "pci_power",
+)
+
 
 TRIAGE_TABLE = (
     "CREATE TABLE IF NOT EXISTS triage ("
@@ -122,7 +141,7 @@ def default_database_path() -> str:
         path = os.path.join(home, ".local", "share", "amd-debug-tools")
         return os.path.join(path, "data.db")
     if is_root():
-        return os.path.join("/", "var", "lib", "amd-s2idle", "data.db")
+        return SHARED_DATABASE_PATH
     home = os.path.expanduser("~")
     path = os.path.join(home, ".local", "share", "amd-debug-tools")
     return os.path.join(path, "data.db")
@@ -260,30 +279,62 @@ class SleepDatabase:
             migrate(cur, SCHEMA_VERSION)
 
         if dbf != ":memory:":
-            shared_var_lib = os.path.join("/", "var", "lib", "amd-s2idle", "data.db")
-            if os.path.exists(shared_var_lib) and os.path.realpath(
-                dbf
-            ) != os.path.realpath(shared_var_lib):
-                try:
-                    cur.execute("ATTACH DATABASE ? AS shared_db", (shared_var_lib,))
-                    for table in [
-                        "sleep_cycles",
-                        "debug",
-                        "failures",
-                        "sleep_metrics",
-                        "power_rails",
-                        "s0ix",
-                    ]:
-                        try:
-                            cur.execute(
-                                f"INSERT OR IGNORE INTO {table} SELECT * FROM shared_db.{table}"
-                            )
-                        except sqlite3.OperationalError:
-                            pass
-                    cur.execute("DETACH DATABASE shared_db")
-                    self.db.commit()
-                except (sqlite3.Error, OSError) as e:
-                    logger.debug("Could not sync shared capture history: %s", e)
+            self.import_shared(dbf)
+
+    def import_shared(self, dbf, shared=None) -> None:
+        """Import capture history from the shared (systemd hook) database
+
+        The hook runs as root and records into the shared database, so a user
+        running ``report``/``tui``/``triage`` needs that data merged into
+        their own database for it to show up.
+        """
+        assert self.db
+        if shared is None:
+            shared = SHARED_DATABASE_PATH
+        if not os.path.exists(shared):
+            return
+        if os.path.realpath(dbf) == os.path.realpath(shared):
+            return
+        cur = self.db.cursor()
+        try:
+            # ATTACH is rejected inside a transaction (one may be open from a
+            # schema migration), so make sure none is pending
+            self.db.commit()
+            cur.execute("ATTACH DATABASE ? AS shared_db", (shared,))
+        except sqlite3.Error as e:
+            logger.debug("Could not open shared capture history: %s", e)
+            return
+        try:
+            for table in SHARED_TABLES:
+                cols = self._common_columns(cur, table)
+                if not cols:
+                    continue
+                collist = ", ".join(cols)
+                cur.execute(
+                    f"INSERT OR IGNORE INTO {table} ({collist}) "
+                    f"SELECT {collist} FROM shared_db.{table}"
+                )
+        except sqlite3.Error as e:
+            logger.debug("Could not sync shared capture history: %s", e)
+            self.db.rollback()
+        else:
+            self.db.commit()
+        finally:
+            # DETACH fails while a transaction is open, hence the commit or
+            # rollback above
+            try:
+                cur.execute("DETACH DATABASE shared_db")
+            except sqlite3.Error as e:
+                logger.debug("Could not detach shared capture history: %s", e)
+
+    @staticmethod
+    def _common_columns(cur, table) -> list:
+        """Return the columns a table has in both the main and shared database"""
+        cur.execute(f"PRAGMA main.table_info({table})")
+        local = [col[1] for col in cur.fetchall()]
+        cur.execute(f"PRAGMA shared_db.table_info({table})")
+        remote = {col[1] for col in cur.fetchall()}
+        return [col for col in local if col in remote]
 
     def __del__(self) -> None:
         if self.db:

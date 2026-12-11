@@ -13,6 +13,7 @@ from amd_debug.bios_tui import (
     BiosWelcomeScreen,
     get_bios_cmd,
 )
+from amd_debug.common import textual_usable
 
 
 class TestBiosHelpers(unittest.TestCase):
@@ -51,6 +52,7 @@ class TestBiosApp(unittest.TestCase):
         self.assertEqual(app.app_name, "custom")
         self.assertEqual(app.title, "custom")
 
+    @unittest.skipUnless(textual_usable(), "requires textual >= 3.0.0")
     def test_default_tab_is_trace(self):
         """Verify that the TUI defaults to the trace tab"""
         import asyncio
@@ -65,6 +67,7 @@ class TestBiosApp(unittest.TestCase):
 
         asyncio.run(_run())
 
+    @unittest.skipUnless(textual_usable(), "requires textual >= 3.0.0")
     def test_welcome_screen_shown_on_mount(self):
         """Verify the welcome screen is pushed on mount"""
         import asyncio

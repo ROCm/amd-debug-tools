@@ -41,11 +41,21 @@ class TestParseArgs(unittest.TestCase):
     def tearDown(self):
         sys.argv = self.default_sys_argv
 
-    def test_no_arguments(self):
-        """Test parse_args with no arguments defaults to tui"""
+    @patch("amd_debug.s2idle.textual_usable", return_value=True)
+    def test_no_arguments(self, _mock_textual):
+        """Test parse_args with no arguments defaults to tui when supported"""
         sys.argv = ["s2idle.py"]
         args = parse_args()
         self.assertEqual(args.action, "tui")
+
+    @patch("amd_debug.s2idle.textual_usable", return_value=False)
+    @patch("sys.stderr")
+    def test_no_arguments_old_textual(self, _mock_stderr, _mock_textual):
+        """Test parse_args with no arguments prints help and exits on old textual"""
+        sys.argv = ["s2idle.py"]
+        with self.assertRaises(SystemExit) as cm:
+            parse_args()
+        self.assertEqual(cm.exception.code, 1)
 
     def test_explicit_triage_not_implicit(self):
         """Test asking for triage explicitly sets action to triage"""
@@ -288,8 +298,9 @@ class TestMainFunction(unittest.TestCase):
             mock_relaunch_sudo.assert_not_called()
             mock_run_tui.assert_called_once_with(args)
 
+    @patch("amd_debug.s2idle.require_textual")
     @patch("amd_debug.s2idle_tui.S2idleApp")
-    def test_run_tui_function(self, mock_app_cls):
+    def test_run_tui_function(self, mock_app_cls, mock_require_textual):
         """Test run_tui helper function instantiates and runs S2idleApp"""
         from amd_debug.s2idle import run_tui
 
@@ -297,8 +308,19 @@ class TestMainFunction(unittest.TestCase):
         args = argparse.Namespace(tool_debug=True)
         ret = run_tui(args)
         self.assertTrue(ret)
+        mock_require_textual.assert_called_once()
         mock_app_cls.assert_called_once_with(tool_debug=True)
         mock_instance.run.assert_called_once()
+
+    @patch("amd_debug.common.textual_usable", return_value=False)
+    def test_run_tui_old_textual(self, _mock_textual):
+        """Test run_tui refuses to run on old textual versions"""
+        from amd_debug.s2idle import run_tui
+
+        args = argparse.Namespace(tool_debug=False)
+        with self.assertRaises(SystemExit) as cm:
+            run_tui(args)
+        self.assertIn("python3-textual 3.0.0", str(cm.exception))
 
     @patch("amd_debug.s2idle.version")
     def test_main_version(self, mock_version):

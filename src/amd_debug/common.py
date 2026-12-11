@@ -497,6 +497,8 @@ def textual_usable() -> bool:
     for field in ver.split(".")[:3]:
         digits = "".join(c for c in field if c.isdigit())
         parts.append(int(digits) if digits else 0)
+    while len(parts) < len(MIN_TEXTUAL_VERSION):
+        parts.append(0)
     return tuple(parts) >= MIN_TEXTUAL_VERSION
 
 

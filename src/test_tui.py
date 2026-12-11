@@ -11,6 +11,7 @@ import unittest
 from datetime import datetime
 from unittest.mock import Mock, patch
 
+from amd_debug.common import textual_usable
 from amd_debug.s2idle_tui import (
     S2idleApp,
     WelcomeScreen,
@@ -435,6 +436,7 @@ class TestS2idleApp(unittest.TestCase):
         self.assertFalse(self.app._is_busy)
         self.assertEqual(self.app.TITLE, "amd-s2idle")
 
+    @unittest.skipUnless(textual_usable(), "requires textual >= 3.0.0")
     def test_default_tab_is_triage(self):
         """Verify that the TUI defaults to the triage tab"""
         import asyncio

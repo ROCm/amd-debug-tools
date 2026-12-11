@@ -9,7 +9,7 @@ import logging
 import unittest
 from unittest.mock import MagicMock, patch
 
-from amd_debug.bios import AmdBios, main, parse_args
+from amd_debug.bios import AmdBios, main, parse_args, run_tui
 
 
 class TestAmdBios(unittest.TestCase):
@@ -163,13 +163,44 @@ class TestAmdBios(unittest.TestCase):
         args = parse_args()
         self.assertTrue(args.version)
 
+    @patch("amd_debug.bios.textual_usable", return_value=True)
     @patch("sys.argv", ["bios.py"])
-    def test_parse_args_no_arguments(self):
-        """Test parse_args with no arguments defaults to the TUI"""
+    def test_parse_args_no_arguments(self, _mock_textual):
+        """Test parse_args with no arguments defaults to the TUI when supported"""
 
         args = parse_args()
         self.assertEqual(args.command, "tui")
         self.assertFalse(args.tool_debug)
+
+    @patch("amd_debug.bios.textual_usable", return_value=False)
+    @patch("sys.argv", ["bios.py"])
+    @patch("sys.stderr")
+    def test_parse_args_no_arguments_old_textual(self, _mock_stderr, _mock_textual):
+        """Test parse_args with no arguments prints help and exits on old textual"""
+
+        with self.assertRaises(SystemExit) as cm:
+            parse_args()
+        self.assertEqual(cm.exception.code, 1)
+
+    @patch("amd_debug.bios.require_textual")
+    @patch("amd_debug.bios_tui.BiosApp")
+    def test_run_tui_function(self, mock_app_cls, mock_require_textual):
+        """Test run_tui helper function instantiates and runs BiosApp"""
+        mock_instance = mock_app_cls.return_value
+        args = argparse.Namespace(tool_debug=True)
+        ret = run_tui(args)
+        self.assertTrue(ret)
+        mock_require_textual.assert_called_once()
+        mock_app_cls.assert_called_once_with(tool_debug=True)
+        mock_instance.run.assert_called_once()
+
+    @patch("amd_debug.common.textual_usable", return_value=False)
+    def test_run_tui_old_textual(self, _mock_textual):
+        """Test run_tui refuses to run on old textual versions"""
+        args = argparse.Namespace(tool_debug=False)
+        with self.assertRaises(SystemExit) as cm:
+            run_tui(args)
+        self.assertIn("python3-textual 3.0.0", str(cm.exception))
 
     @patch("sys.argv", ["bios.py", "tui", "--tool-debug"])
     def test_parse_args_tui_command(self):

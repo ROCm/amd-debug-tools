@@ -683,23 +683,27 @@ class TestTriageMore(unittest.TestCase):
         """The result file is only written when it points into the temp dir"""
         with tempfile.TemporaryDirectory() as d:
             fname = os.path.join(d, "r.txt")
+            fake_tmp = os.path.join(d, "tmp")
+            outside_dir = os.path.join(d, "outside")
+            os.mkdir(fake_tmp)
+            os.mkdir(outside_dir)
             t = make_triage(["y"], fname=fname)
             t.start()
             t.session = t.db.triage_get(t.session["id"])
-            with patch.object(triage, "SleepReport") as sr:
+            with patch.object(triage, "SleepReport") as sr, patch.object(
+                triage.tempfile, "gettempdir", return_value=fake_tmp
+            ):
                 sr.return_value.build_template.return_value = "x"
                 # A path inside the temp dir (as the TUI creates with mkstemp)
                 # is honored
-                fd, inside = tempfile.mkstemp(prefix="amd_s2idle_triage_")
+                fd, inside = tempfile.mkstemp(prefix="amd_s2idle_triage_", dir=fake_tmp)
                 os.close(fd)
-                self.addCleanup(os.remove, inside)
                 with patch.dict(os.environ, {"AMD_S2IDLE_RESULT_FILE": inside}):
                     self.assertEqual(t.build_report(), fname)
                 with open(inside, encoding="utf-8") as f:
                     self.assertEqual(json.load(f), {"report_path": fname, "fmt": "txt"})
                 # A path outside the temp dir is ignored (no file-write primitive)
-                outside = os.path.join(os.getcwd(), "evil_result.json")
-                self.addCleanup(lambda: os.path.exists(outside) and os.remove(outside))
+                outside = os.path.join(outside_dir, "evil_result.json")
                 with patch.dict(os.environ, {"AMD_S2IDLE_RESULT_FILE": outside}):
                     t.build_report()
                 self.assertFalse(os.path.exists(outside))

@@ -6,6 +6,7 @@ This module contains unit tests for the common functions in the amd-debug-tools 
 """
 
 import builtins
+import importlib.metadata
 import logging
 import os
 import sys
@@ -35,9 +36,11 @@ from amd_debug.common import (
     read_msr,
     reboot,
     relaunch_sudo,
+    require_textual,
     run_countdown,
     running_ssh,
     systemd_in_use,
+    textual_usable,
 )
 
 color_dict = {
@@ -641,3 +644,38 @@ class TestCommon(unittest.TestCase):
         """Test relaunch_sudo does nothing if already running as root"""
         relaunch_sudo()
         mock_execvp.assert_not_called()
+
+    @patch("amd_debug.common.importlib.metadata.version", return_value="3.0.0")
+    def test_textual_usable_minimum_version(self, _mock_ver):
+        """Test textual_usable accepts the minimum supported version"""
+        self.assertTrue(textual_usable())
+
+    @patch("amd_debug.common.importlib.metadata.version", return_value="3.0")
+    def test_textual_usable_two_part_version(self, _mock_ver):
+        """Test textual_usable handles two-part version strings"""
+        self.assertTrue(textual_usable())
+
+    @patch("amd_debug.common.importlib.metadata.version", return_value="2.1.2")
+    def test_textual_usable_old_version(self, _mock_ver):
+        """Test textual_usable rejects textual older than 3.0.0"""
+        self.assertFalse(textual_usable())
+
+    @patch(
+        "amd_debug.common.importlib.metadata.version",
+        side_effect=importlib.metadata.PackageNotFoundError("textual"),
+    )
+    def test_textual_usable_not_installed(self, _mock_ver):
+        """Test textual_usable returns False when textual is not installed"""
+        self.assertFalse(textual_usable())
+
+    @patch("amd_debug.common.textual_usable", return_value=True)
+    def test_require_textual_ok(self, _mock_usable):
+        """Test require_textual succeeds when textual is usable"""
+        require_textual()
+
+    @patch("amd_debug.common.textual_usable", return_value=False)
+    def test_require_textual_exits_when_too_old(self, _mock_usable):
+        """Test require_textual exits with version requirement when textual is unusable"""
+        with self.assertRaises(SystemExit) as cm:
+            require_textual()
+        self.assertIn("python3-textual 3.0.0", str(cm.exception))

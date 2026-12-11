@@ -140,8 +140,10 @@ class TestParseArgs(unittest.TestCase):
         from amd_debug.s2idle import build_parser
 
         help_text = build_parser().format_help()
-        self.assertIn("Possible commands (default: tui)", help_text)
-        self.assertIn("Launch interactive Textual TUI (default)", help_text)
+        self.assertIn("Possible commands (default: tui if supported)", help_text)
+        self.assertIn(
+            "Launch interactive Textual TUI (default if supported)", help_text
+        )
         self.assertIn("Without any command the TUI is started", help_text)
 
 

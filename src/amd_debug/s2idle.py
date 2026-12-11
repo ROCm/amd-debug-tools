@@ -353,7 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command line parser"""
     parser = argparse.ArgumentParser(
         description="Swiss army knife for analyzing Linux s2idle problems",
-        epilog="Without any command the TUI is started, which provides a "
+        epilog="Without any command the TUI is started (requires python3-textual "
+        "3.0.0 or later), which provides a "
         "graphical front-end for triage, tests, and reports.\n"
         "The 'triage' command runs a guided interview that helps narrow down "
         "s2idle hangs.\n"
@@ -363,7 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
         "To use non-interactively, please populate all optional arguments.",
     )
     subparsers = parser.add_subparsers(
-        help="Possible commands (default: tui)", dest="action"
+        help="Possible commands (default: tui if supported)", dest="action"
     )
 
     # 'test' command
@@ -463,7 +464,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 'tui' command
     tui_cmd = subparsers.add_parser(
-        "tui", help="Launch interactive Textual TUI (default)"
+        "tui", help="Launch interactive Textual TUI (default if supported)"
     )
     tui_cmd.add_argument(
         "--tool-debug",
@@ -514,7 +515,8 @@ def run_tui(args) -> bool:
 def parse_args():
     """Parse command line arguments
 
-    Without any arguments the tool starts the TUI.
+    Without any arguments the tool starts the TUI if textual is new enough,
+    otherwise it shows the help.
     """
     parser = build_parser()
     if len(sys.argv) == 1:

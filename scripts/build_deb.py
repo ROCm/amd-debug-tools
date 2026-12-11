@@ -45,6 +45,38 @@ def run(cmd, capture=False, **kwargs):
     return ret.stdout.strip() if capture else None
 
 
+def missing_packages(packages):
+    """Return packages from the list that are not currently installed."""
+    ret = subprocess.run(
+        ["dpkg-query", "-W", "-f=${Package}\t${Status}\n"] + list(packages),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    installed = set()
+    for line in ret.stdout.splitlines():
+        pkg, _, status = line.partition("\t")
+        if status == "install ok installed":
+            installed.add(pkg)
+    return [pkg for pkg in packages if pkg not in installed]
+
+
+def build_deps_satisfied(build_dir):
+    """Return True if all Build-Depends in debian/control are installed."""
+    try:
+        ret = subprocess.run(
+            ["dpkg-checkbuilddeps"],
+            cwd=build_dir,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except FileNotFoundError:
+        return False
+    return ret.returncode == 0
+
+
 def pep440_version(desc):
     """Convert 0.2.22-35-gd87a729 to 0.2.22.post35+gd87a729"""
     m = re.fullmatch(r"([0-9.]+)-([0-9]+)-g([0-9a-f]+)", desc)
@@ -76,11 +108,15 @@ def main():
     out = os.path.abspath(args.output)
     sudo = [] if os.geteuid() == 0 else ["sudo"]
 
+    apt_updated = False
     if not args.skip_deps:
-        run(sudo + ["apt-get", "update"])
-        run(
-            sudo + ["apt-get", "install", "-y", "--no-install-recommends"] + BUILD_TOOLS
-        )
+        missing = missing_packages(BUILD_TOOLS)
+        if missing:
+            run(sudo + ["apt-get", "update"])
+            apt_updated = True
+            run(
+                sudo + ["apt-get", "install", "-y", "--no-install-recommends"] + missing
+            )
 
     with tempfile.TemporaryDirectory() as work:
         build = os.path.join(work, "amd-debug-tools")
@@ -105,7 +141,10 @@ def main():
         shutil.rmtree(debian, ignore_errors=True)
         shutil.copytree(os.path.join(packaging, "debian"), debian)
 
-        if not args.skip_deps:
+        if not args.skip_deps and not build_deps_satisfied(build):
+            if not apt_updated:
+                run(sudo + ["apt-get", "update"])
+                apt_updated = True
             cmd = ["mk-build-deps", "-i", "-r"]
             if sudo:
                 cmd += ["-s", "sudo"]

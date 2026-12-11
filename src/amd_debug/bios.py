@@ -79,18 +79,20 @@ class AmdBios(AmdTool):
 def parse_args():
     """Parse command line arguments
 
-    Without any arguments the tool starts the TUI.
+    Without any arguments the tool starts the TUI if textual is new enough,
+    otherwise it shows the help.
     """
     parser = argparse.ArgumentParser(
         description="Parse a combined kernel/BIOS log.",
-        epilog="Without any command the TUI is started, which provides a "
+        epilog="Without any command the TUI is started (requires python3-textual "
+        "3.0.0 or later), which provides a "
         "graphical front-end for BIOS AML tracing and log parsing.\n"
         "The 'trace' command enables or disables BIOS AML debug logging.\n"
         "The 'parse' command parses a kernel log that contains BIOS logs.\n"
         "To use non-interactively, please populate all optional arguments.",
     )
     subparsers = parser.add_subparsers(
-        help="Possible commands (default: tui)", dest="command"
+        help="Possible commands (default: tui if supported)", dest="command"
     )
     parse_cmd = subparsers.add_parser(
         "parse", help="Parse log for kernel and BIOS messages"
@@ -123,7 +125,7 @@ def parse_args():
 
     # 'tui' command
     tui_cmd = subparsers.add_parser(
-        "tui", help="Launch interactive Textual TUI (default)"
+        "tui", help="Launch interactive Textual TUI (default if supported)"
     )
     tui_cmd.add_argument(
         "--tool-debug",

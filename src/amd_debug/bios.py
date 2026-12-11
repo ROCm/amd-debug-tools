@@ -15,7 +15,9 @@ from amd_debug.common import (
     minimum_kernel,
     print_color,
     relaunch_sudo,
+    require_textual,
     show_log_info,
+    textual_usable,
     version,
 )
 from amd_debug.kernel import get_kernel_log, sscanf_bios_args
@@ -134,11 +136,16 @@ def parse_args():
     )
 
     if len(sys.argv) == 1:
-        args = parser.parse_args(["tui"])
-        return args
+        if textual_usable():
+            return parser.parse_args(["tui"])
+        parser.print_help(sys.stderr)
+        sys.exit(1)
 
     args = parser.parse_args()
     if args.command is None and not args.version:
+        if not textual_usable():
+            parser.print_help(sys.stderr)
+            sys.exit(1)
         args.command = "tui"
 
     if args.command == "trace":
@@ -152,6 +159,7 @@ def parse_args():
 
 def run_tui(args) -> bool:
     """Launch the Textual TUI"""
+    require_textual()
     from amd_debug.bios_tui import BiosApp  # pylint: disable=import-outside-toplevel
 
     app = BiosApp(

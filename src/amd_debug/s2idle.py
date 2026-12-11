@@ -16,8 +16,10 @@ from amd_debug.common import (
     convert_string_to_bool,
     is_root,
     relaunch_sudo,
+    require_textual,
     running_ssh,
     show_log_info,
+    textual_usable,
     version,
 )
 from amd_debug.installer import Installer
@@ -497,6 +499,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_tui(args) -> bool:
     """Launch the Textual TUI"""
+    require_textual()
     from amd_debug.s2idle_tui import (  # pylint: disable=import-outside-toplevel
         S2idleApp,
     )
@@ -515,10 +518,15 @@ def parse_args():
     """
     parser = build_parser()
     if len(sys.argv) == 1:
-        args = parser.parse_args(["tui"])
-        return args
+        if textual_usable():
+            return parser.parse_args(["tui"])
+        parser.print_help(sys.stderr)
+        sys.exit(1)
     args = parser.parse_args()
     if args.action is None and not args.version:
+        if not textual_usable():
+            parser.print_help(sys.stderr)
+            sys.exit(1)
         args.action = "tui"
     return args
 

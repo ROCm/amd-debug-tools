@@ -484,6 +484,29 @@ def relaunch_sudo(extra_args: list | None = None) -> None:
         os.execvp("sudo", sudo_cmd)
 
 
+MIN_TEXTUAL_VERSION = (3, 0, 0)
+
+
+def textual_usable() -> bool:
+    """Check that a new enough version of textual is installed for the TUI"""
+    try:
+        ver = importlib.metadata.version("textual")
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    parts = []
+    for field in ver.split(".")[:3]:
+        digits = "".join(c for c in field if c.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) >= MIN_TEXTUAL_VERSION
+
+
+def require_textual() -> None:
+    """Exit with a helpful message if the TUI can't be used"""
+    if not textual_usable():
+        min_ver = ".".join(str(i) for i in MIN_TEXTUAL_VERSION)
+        sys.exit(f"The TUI requires python3-textual {min_ver} or later")
+
+
 def running_ssh():
     return (
         "SSH_CLIENT" in os.environ

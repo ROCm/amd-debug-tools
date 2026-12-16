@@ -411,3 +411,110 @@ class TestSleepReport(unittest.TestCase):
         self.assertIn("I2C HID devices</th>", rendered)
         self.assertIn('<td>"MSFT0001:00 06CB:CE2D" [MSFT0001]</td>', rendered)
         self.assertIn("<td>\\_SB_.I2C0.TPD0</td>", rendered)
+
+    def test_convert_table_dataframe_edge_cases(self):
+        """Test convert_table_dataframe deduplication and malformed table fallbacks."""
+        gpio_table = "pin\tint|active\n0\t1|0\npin\tint|active\n1\t0|1\n"
+        rendered = self.report.convert_table_dataframe(gpio_table)
+        self.assertIsNotNone(rendered)
+        self.assertEqual(rendered.count("active</th>"), 1)
+        self.assertIn("<td>1</td>", rendered)
+
+        # Mismatched column counts fall back to None
+        mismatched = "ColA|ColB\na|b|c\n"
+        self.assertIsNone(self.report.convert_table_dataframe(mismatched))
+
+    def test_convert_sectioned_kv_dataframe_edge_cases(self):
+        """Test sectioned key/value conversion with empty values, tight colons, and invalid blocks."""
+        # Empty section, trailing colon (empty value), and colon without space
+        content = (
+            "=== Empty Section ===\n"
+            "=== Metrics ===\n"
+            "EmptyField:\n"
+            "Tight:Value\n"
+            "Normal: 42\n"
+        )
+        rendered = self.report.convert_sectioned_kv_dataframe(content)
+        self.assertIsNotNone(rendered)
+        self.assertNotIn("Empty Section", rendered)
+        self.assertIn("Metrics</th>", rendered)
+        self.assertIn("<td>EmptyField</td>", rendered)
+        self.assertIn("<td>Tight</td>", rendered)
+        self.assertIn("<td>Value</td>", rendered)
+
+        # All-empty sections return None
+        self.assertIsNone(
+            self.report.convert_sectioned_kv_dataframe("=== Only Header ===\n")
+        )
+        # Non key-value line inside a section returns None
+        self.assertIsNone(
+            self.report.convert_sectioned_kv_dataframe(
+                "=== Section ===\nnot a key value line\n"
+            )
+        )
+
+    def test_convert_tree_kv_dataframe_edge_cases(self):
+        """Test tree key/value conversion across prefixes and invalid shapes."""
+        content = "Tree Title:\n├─ Alpha: 1\n└─ Beta:\n"
+        rendered = self.report.convert_tree_kv_dataframe(content)
+        self.assertIsNotNone(rendered)
+        self.assertIn("Tree Title</th>", rendered)
+        self.assertIn("<td>Alpha</td>", rendered)
+        self.assertIn("<td>Beta</td>", rendered)
+
+        # Reject empty title, missing colon, and empty key
+        self.assertIsNone(self.report.convert_tree_kv_dataframe(":\n│ k: v\n"))
+        self.assertIsNone(
+            self.report.convert_tree_kv_dataframe("Title\n│ no colon here\n")
+        )
+        self.assertIsNone(self.report.convert_tree_kv_dataframe("Title\n│ : val\n"))
+
+    def test_get_prereq_data_txt_and_empty(self):
+        """Test get_prereq_data when prereq timestamp is absent or format is txt."""
+        self.mock_db.get_last_prereq_ts.return_value = None
+        self.assertEqual(self.report.get_prereq_data(), ([], "", []))
+
+        self.mock_db.get_last_prereq_ts.return_value = "20231010123045"
+        self.mock_db.report_prereq.return_value = [
+            (20231010123045, 0, "Check passed", "✅")
+        ]
+        self.mock_db.report_debug.return_value = [("DMI|value\nfoo|bar", 6)]
+
+        # debug=False skips prereq debug entries
+        self.report.format = "txt"
+        self.report.debug = False
+        prereq, _t0, prereq_debug = self.report.get_prereq_data()
+        self.assertEqual(prereq, [{"symbol": "✅", "text": "Check passed"}])
+        self.assertEqual(prereq_debug, [])
+
+        # debug=True with txt format leaves content as plain text
+        self.report.debug = True
+        _prereq, _t0, prereq_debug = self.report.get_prereq_data()
+        self.assertEqual(prereq_debug, [{"data": "DMI|value\nfoo|bar"}])
+
+    def test_power_rail_text_and_invalid_rows(self):
+        """Test power rail formatting in text mode and skipping incomplete rail rows."""
+        self.mock_db.report_cycle_data.return_value = "cycle info"
+        self.mock_db.report_debug.return_value = [("plain debug line", 6)]
+        self.mock_db.report_power_rails.return_value = [
+            ("20231010120000", "SKIP_NONE", None, 100.0, 1.0),
+            ("20231010120000", "VDDCR_SOC", 0.0, 1800000.0, 1.0),
+        ]
+        self.report.format = "txt"
+        self.report.debug = True
+
+        _cycles, debug = self.report.get_cycle_data()
+        self.assertEqual(len(debug), 1)
+        self.assertEqual(debug[0]["messages"][0], "plain debug line")
+        self.assertIn("Power Rail Consumption", debug[0]["messages"][1])
+        self.assertIn("VDDCR_SOC: 1.000W", debug[0]["messages"][1])
+        self.assertNotIn("SKIP_NONE", debug[0]["messages"][1])
+        self.assertIn("Total: 1.000W", debug[0]["messages"][1])
+
+        # Empty power rails return empty string and omit summary entry
+        self.mock_db.report_power_rails.return_value = [
+            ("20231010120000", "ONLY_NONE", None, None, 1.0),
+        ]
+        self.assertEqual(self.report.format_power_rail_data("20231010120000", 10), "")
+        _cycles, debug = self.report.get_cycle_data()
+        self.assertEqual(debug[0]["messages"], ["plain debug line"])

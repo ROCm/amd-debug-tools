@@ -269,3 +269,59 @@ class TestSleepReport(unittest.TestCase):
         self.assertIsInstance(prereq_debug[0]["data"], Markup)
         self.assertIn("<table", str(prereq_debug[0]["data"]))
         self.assertNotIn("&lt;table", str(prereq_debug[0]["data"]))
+
+    def test_html_debug_data_preserves_whitespace(self):
+        """Ensure multiline and space-aligned debug entries keep whitespace in HTML."""
+        self.mock_db.report_summary_dataframe.return_value = pd.DataFrame(
+            {
+                "t0": [datetime(2023, 10, 10, 12, 0, 0).strftime("%Y%m%d%H%M%S")],
+                "t1": [datetime(2023, 10, 10, 12, 30, 0).strftime("%Y%m%d%H%M%S")],
+                "hw": [50],
+                "requested": [1],
+                "gpio": ["1, 2"],
+                "wake_irq": ["1"],
+                "b0": [90],
+                "b1": [85],
+                "full": [100],
+            }
+        )
+        self.mock_db.report_cycle_data.return_value = ""
+        self.mock_db.report_power_rails.return_value = []
+        smu_stats = (
+            "=== SMU Statistics ===\n"
+            "Table Version: 3\n"
+            "=== Active time (in us) ===\n"
+            "VDDCR              : 6191\n"
+            "VDDCR_LP           : 762"
+        )
+        cstates = "C-state residency during the cycle\n│ C1: 0.10s (2 entries)\n"
+        indented = "  \t active trip: 80.0°C"
+        wakeup_table = (
+            "Wakeup Source|Linux Device|Status\nPower Button|LNXPWRBN:00|enabled\n"
+        )
+        self.mock_db.report_debug.return_value = [
+            ("ACPI Lid (/proc/acpi/button/lid/LID/state): open", 6),
+            (smu_stats, 6),
+            (cstates, 6),
+            (indented, 6),
+            (wakeup_table, 6),
+        ]
+
+        with patch("amd_debug.sleep_report.SleepDatabase", return_value=self.mock_db):
+            report = SleepReport(
+                since=self.since,
+                until=self.until,
+                fname=None,
+                fmt="html",
+                tool_debug=False,
+                report_debug=True,
+            )
+
+        rendered = report.build_template(inc_prereq=False)
+
+        self.assertIn("#debugdata div {\n            white-space: pre-wrap;", rendered)
+        self.assertIn("#debugdata table {\n            white-space: normal;", rendered)
+        self.assertIn(f'<div class="○">{smu_stats}</div>', rendered)
+        self.assertIn(f'<div class="○">{cstates.rstrip(chr(10))}</div>', rendered)
+        self.assertIn(f'<div class="○">{indented}</div>', rendered)
+        self.assertIn('<table border="1" class="dataframe">', rendered)

@@ -270,8 +270,8 @@ class TestSleepReport(unittest.TestCase):
         self.assertIn("<table", str(prereq_debug[0]["data"]))
         self.assertNotIn("&lt;table", str(prereq_debug[0]["data"]))
 
-    def test_html_debug_data_preserves_whitespace(self):
-        """Ensure multiline and space-aligned debug entries keep whitespace in HTML."""
+    def _make_html_report(self):
+        """Create a fresh SleepReport configured for HTML debug output."""
         self.mock_db.report_summary_dataframe.return_value = pd.DataFrame(
             {
                 "t0": [datetime(2023, 10, 10, 12, 0, 0).strftime("%Y%m%d%H%M%S")],
@@ -285,30 +285,8 @@ class TestSleepReport(unittest.TestCase):
                 "full": [100],
             }
         )
-        self.mock_db.report_cycle_data.return_value = ""
-        self.mock_db.report_power_rails.return_value = []
-        smu_stats = (
-            "=== SMU Statistics ===\n"
-            "Table Version: 3\n"
-            "=== Active time (in us) ===\n"
-            "VDDCR              : 6191\n"
-            "VDDCR_LP           : 762"
-        )
-        cstates = "C-state residency during the cycle\n│ C1: 0.10s (2 entries)\n"
-        indented = "  \t active trip: 80.0°C"
-        wakeup_table = (
-            "Wakeup Source|Linux Device|Status\nPower Button|LNXPWRBN:00|enabled\n"
-        )
-        self.mock_db.report_debug.return_value = [
-            ("ACPI Lid (/proc/acpi/button/lid/LID/state): open", 6),
-            (smu_stats, 6),
-            (cstates, 6),
-            (indented, 6),
-            (wakeup_table, 6),
-        ]
-
         with patch("amd_debug.sleep_report.SleepDatabase", return_value=self.mock_db):
-            report = SleepReport(
+            return SleepReport(
                 since=self.since,
                 until=self.until,
                 fname=None,
@@ -317,11 +295,119 @@ class TestSleepReport(unittest.TestCase):
                 report_debug=True,
             )
 
+    def test_html_debug_data_preserves_whitespace(self):
+        """Ensure non-tabular multiline and indented debug entries keep whitespace in HTML."""
+        self.mock_db.report_cycle_data.return_value = ""
+        self.mock_db.report_power_rails.return_value = []
+        raw_multiline = "Line 1\nLine 2    aligned\n"
+        indented = "  \t active trip: 80.0°C"
+        edid_block = (
+            "EDID for /sys/class/drm/card0-eDP-1/edid:\n"
+            "│ edid-decode (hex):\n"
+            "│   00 ff ff ff\n"
+            "└─Checksum: 0x00\n"
+        )
+        self.mock_db.report_debug.return_value = [
+            ("ACPI Lid (/proc/acpi/button/lid/LID/state): open", 6),
+            (raw_multiline, 6),
+            (indented, 6),
+            (edid_block, 6),
+        ]
+
+        report = self._make_html_report()
         rendered = report.build_template(inc_prereq=False)
 
         self.assertIn("#debugdata div {\n            white-space: pre-wrap;", rendered)
         self.assertIn("#debugdata table {\n            white-space: normal;", rendered)
-        self.assertIn(f'<div class="○">{smu_stats}</div>', rendered)
-        self.assertIn(f'<div class="○">{cstates.rstrip(chr(10))}</div>', rendered)
+        self.assertIn(f'<div class="○">{raw_multiline.rstrip(chr(10))}</div>', rendered)
         self.assertIn(f'<div class="○">{indented}</div>', rendered)
-        self.assertIn('<table border="1" class="dataframe">', rendered)
+        self.assertIn(f'<div class="○">{edid_block.rstrip(chr(10))}</div>', rendered)
+
+    def test_html_debug_data_converts_tables(self):
+        """Ensure tabular cycle debug entries render as HTML tables."""
+        self.mock_db.report_cycle_data.return_value = ""
+        self.mock_db.report_power_rails.return_value = [
+            ("20231010120000", "VDDCR_SOC", 0.0, 1800000.0, 1.0),
+        ]
+        pci_power = (
+            "PCI Slot|Driver|Runtime status|D3cold allowed\n"
+            "0000:00:00.0|amd_nb|active|0\n"
+            "0000:02:00.0|iwlwifi|suspended|1\n"
+        )
+        cstate_table = (
+            "C-state (suspend counters)|Name|Time (us)|Entries\n"
+            "state0|POLL|0|0\n"
+            "state2|C2|500000|4\n"
+        )
+        smu_stats = (
+            "=== SMU Statistics ===\n"
+            "Table Version: 3\n"
+            "Last S0i3 Status: Success\n"
+            "=== Active time (in us) ===\n"
+            "VDDCR              : 6191\n"
+            "VDDCR_LP           : 762"
+        )
+        cstate_delta = (
+            "C-state residency during the cycle\n"
+            "│ C1: 0.10s (2 entries)\n"
+            "│ C2: 1.50s (5 entries)\n"
+        )
+        wakeup_table = (
+            "Wakeup Source|Linux Device|Status\nPower Button|LNXPWRBN:00|enabled\n"
+        )
+        self.mock_db.report_debug.return_value = [
+            (pci_power, 6),
+            (cstate_table, 6),
+            (smu_stats, 6),
+            (cstate_delta, 6),
+            (wakeup_table, 6),
+            ("PCI Slot note without pipes", 6),
+        ]
+
+        report = self._make_html_report()
+        rendered = report.build_template(inc_prereq=False)
+
+        # PCI power state table
+        self.assertIn("D3cold allowed</th>", rendered)
+        self.assertIn("<td>iwlwifi</td>", rendered)
+        # C-state counters table
+        self.assertIn("C-state (suspend counters)</th>", rendered)
+        self.assertIn("<td>500000</td>", rendered)
+        # SMU Statistics & Active time tables
+        self.assertIn("SMU Statistics</th>", rendered)
+        self.assertIn("<td>Table Version</td>", rendered)
+        self.assertIn("Active time (in us)</th>", rendered)
+        self.assertIn("<td>VDDCR</td>", rendered)
+        self.assertIn("<td>6191</td>", rendered)
+        # C-state residency delta tree table
+        self.assertIn("C-state residency during the cycle</th>", rendered)
+        self.assertIn("<td>0.10s (2 entries)</td>", rendered)
+        # Wakeup Source table
+        self.assertIn("Wakeup Source</th>", rendered)
+        # Power Rail Consumption HTML table
+        self.assertIn("Power Rail Consumption</th>", rendered)
+        self.assertIn("<td>VDDCR_SOC</td>", rendered)
+        self.assertIn("<td>Total</td>", rendered)
+        # Prose mentioning "PCI Slot" falls back safely without crashing
+        self.assertIn('<div class="○">PCI Slot note without pipes</div>', rendered)
+
+    def test_html_prereq_tree_kv_converts_to_table(self):
+        """Ensure prerequisite tree key-value entries convert cleanly to HTML tables."""
+        self.report.format = "html"
+        self.report.debug = True
+        self.mock_db.get_last_prereq_ts.return_value = "20231010123045"
+        self.mock_db.report_prereq.return_value = []
+        i2c_hid = (
+            "I2C HID devices:\n"
+            '│ "MSFT0001:00 06CB:CE2D" [MSFT0001] : \\_SB_.I2C0.TPD0\n'
+            '└─"ELAN0001:00" [ELAN0001] : \\_SB_.I2C1.TPL1\n'
+        )
+        self.mock_db.report_debug.return_value = [(i2c_hid, 6)]
+
+        _prereq, _t0, prereq_debug = self.report.get_prereq_data()
+
+        rendered = str(prereq_debug[0]["data"])
+        self.assertIn("<table", rendered)
+        self.assertIn("I2C HID devices</th>", rendered)
+        self.assertIn('<td>"MSFT0001:00 06CB:CE2D" [MSFT0001]</td>', rendered)
+        self.assertIn("<td>\\_SB_.I2C0.TPD0</td>", rendered)

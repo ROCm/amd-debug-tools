@@ -336,8 +336,7 @@ class SleepReport(AmdTool):
             else:
                 return None
             current_rows.append((key.strip(), val.strip()))
-        if current_title is not None:
-            sections.append((current_title, current_rows))
+        sections.append((current_title, current_rows))
         tables = []
         for title, rows in sections:
             if not rows:

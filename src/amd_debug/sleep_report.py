@@ -303,9 +303,96 @@ class SleepReport(AmdTool):
             if "|" in line:
                 # first column missing '|'
                 rows.append(line.replace("\t", "|"))
-        columns = [row.split("|") for row in rows]
+        columns = [[col.strip() for col in row.split("|")] for row in rows]
+        if not columns:
+            return None
+        ncols = len(columns[0])
+        if any(len(row) != ncols for row in columns[1:]):
+            return None
         df = pd.DataFrame(columns[1:], columns=columns[0])
         return df.to_html(index=False, justify="center", col_space=30)
+
+    def convert_sectioned_kv_dataframe(self, content):
+        """Convert '=== Section ===' key: value blocks (e.g. smu_fw_info) to HTML tables"""
+        lines = [line.strip() for line in content.split("\n") if line.strip()]
+        if not lines or not (lines[0].startswith("=== ") and lines[0].endswith(" ===")):
+            return None
+        sections = []
+        current_title = None
+        current_rows = []
+        for line in lines:
+            if line.startswith("=== ") and line.endswith(" ==="):
+                if current_title is not None:
+                    sections.append((current_title, current_rows))
+                current_title = line.strip("= ")
+                current_rows = []
+                continue
+            if ": " in line:
+                key, val = line.split(": ", 1)
+            elif line.endswith(":"):
+                key, val = line[:-1], ""
+            elif ":" in line:
+                key, val = line.split(":", 1)
+            else:
+                return None
+            current_rows.append((key.strip(), val.strip()))
+        if current_title is not None:
+            sections.append((current_title, current_rows))
+        tables = []
+        for title, rows in sections:
+            if not rows:
+                continue
+            df = pd.DataFrame(rows, columns=[title, "Value"])
+            tables.append(df.to_html(index=False, justify="center", col_space=30))
+        return "".join(tables) if tables else None
+
+    def convert_tree_kv_dataframe(self, content):
+        """Convert 'Title\\n│ key: value' blocks to an HTML table"""
+        lines = [line.rstrip() for line in content.split("\n") if line.strip()]
+        if len(lines) < 2:
+            return None
+        title = lines[0].strip().rstrip(":")
+        if not title:
+            return None
+        rows = []
+        for line in lines[1:]:
+            if line.startswith("│ "):
+                body = line[2:]
+            elif line.startswith(("├─ ", "└─ ")):
+                body = line[3:]
+            elif line.startswith("└─"):
+                body = line[2:]
+            else:
+                return None
+            # Reject nested/indented sub-trees (e.g. edid-decode)
+            if body != body.lstrip():
+                return None
+            if ": " in body:
+                key, val = body.split(": ", 1)
+            elif body.endswith(":"):
+                key, val = body[:-1], ""
+            else:
+                return None
+            key = key.strip()
+            if not key:
+                return None
+            rows.append((key, val.strip()))
+        df = pd.DataFrame(rows, columns=[title, "Value"])
+        return df.to_html(index=False, justify="center", col_space=30)
+
+    def format_html_debug(self, content, tables):
+        """Format a debug entry for HTML output, converting tabular blocks to HTML tables"""
+        if any(table in content for table in tables):
+            converted = self.convert_table_dataframe(content)
+            if converted is not None:
+                return Markup(converted)
+        converted = self.convert_sectioned_kv_dataframe(content)
+        if converted is not None:
+            return Markup(converted)
+        converted = self.convert_tree_kv_dataframe(content)
+        if converted is not None:
+            return Markup(converted)
+        return Markup(html.escape(content.rstrip("\n"), quote=False))
 
     def get_prereq_data(self):
         """Get the prereq data"""
@@ -326,14 +413,31 @@ class SleepReport(AmdTool):
         if self.debug:
             for row in self.db.report_debug(t0):
                 content = row[0]
-                if self.format == "html" and [
-                    table for table in tables if table in content
-                ]:
-                    content = Markup(self.convert_table_dataframe(content))
-                elif self.format == "html":
-                    content = Markup(html.escape(content))
+                if self.format == "html":
+                    content = self.format_html_debug(content, tables)
                 prereq_debug.append({"data": content.strip()})
         return prereq, t0, prereq_debug
+
+    def _get_power_rail_rows(self, t0, t1_seconds):
+        """Return (label, power_w) rows and total power for a cycle."""
+        power_rails = self.db.report_power_rails(t0)
+        if not power_rails:
+            return [], 0.0
+
+        rows = []
+        total_power = 0.0
+        for rail_data in power_rails:
+            _t0, label, e0, e1, scale = rail_data
+            if e0 is None or e1 is None or t1_seconds == 0:
+                continue
+
+            # pac194x/5x reports raw*scale in mW-seconds (millijoules), so
+            energy_j = energy_to_joules(e1 - e0, scale)
+            power_w = energy_j / t1_seconds
+            total_power += power_w
+            rows.append((label, f"{power_w:.3f}W"))
+
+        return rows, total_power
 
     def format_power_rail_data(self, t0, t1_seconds):
         """Format power rail data for display
@@ -345,29 +449,11 @@ class SleepReport(AmdTool):
         Returns:
             Formatted string with power rail consumption data
         """
-        power_rails = self.db.report_power_rails(t0)
-        if not power_rails:
+        rows, total_power = self._get_power_rail_rows(t0, t1_seconds)
+        if not rows:
             return ""
 
-        # Build rail list first to check if we have any valid data
-        rail_lines = []
-        total_power = 0.0
-        for rail_data in power_rails:
-            _t0, label, e0, e1, scale = rail_data
-            if e0 is None or e1 is None or t1_seconds == 0:
-                continue
-
-            # pac194x/5x reports raw*scale in mW-seconds (millijoules), so
-            energy_j = energy_to_joules(e1 - e0, scale)
-            power_w = energy_j / t1_seconds
-            total_power += power_w
-
-            rail_lines.append(f"{label}: {power_w:.3f}W")
-
-        # Only show header if we have actual rail data
-        if not rail_lines:
-            return ""
-
+        rail_lines = [f"{label}: {power}" for label, power in rows]
         output = "\n━━━ Power Rail Consumption ━━━\n"
         output += "\n".join(rail_lines) + "\n"
         output += "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -379,7 +465,7 @@ class SleepReport(AmdTool):
         """Get the cycle data"""
         cycles = []
         debug = []
-        tables = ["Wakeup Source"]
+        tables = ["Wakeup Source", "PCI Slot", "C-state ("]
         for num, cycle in enumerate(self.df["Start Time"]):
             if self.format == "html":
                 data = ""
@@ -393,29 +479,36 @@ class SleepReport(AmdTool):
                 priorities = []
                 for row in self.db.report_debug(cycle):
                     content = row[0]
-                    if self.format == "html" and [
-                        table for table in tables if table in content
-                    ]:
-                        content = Markup(self.convert_table_dataframe(content))
-                    elif self.format == "html":
-                        content = Markup(html.escape(content.rstrip("\n"), quote=False))
+                    if self.format == "html":
+                        content = self.format_html_debug(content, tables)
                     messages.append(content)
                     priorities.append(get_log_priority(row[1]))
 
                 cycle_row = self.df[self.df["Start Time"] == cycle]
                 if not cycle_row.empty:
                     duration = cycle_row["Duration"].iloc[0]
-                    power_rail_summary = self.format_power_rail_data(cycle, duration)
-                    if power_rail_summary:
-                        if self.format == "html":
-                            power_rail_summary = Markup(
-                                "".join(
-                                    f"<p>{html.escape(line)}</p>"
-                                    for line in power_rail_summary.split("\n")
+                    if self.format == "html":
+                        rows, total_power = self._get_power_rail_rows(cycle, duration)
+                        if rows:
+                            df = pd.DataFrame(
+                                rows + [("Total", f"{total_power:.3f}W")],
+                                columns=["Power Rail Consumption", "Average Power"],
+                            )
+                            messages.append(
+                                Markup(
+                                    df.to_html(
+                                        index=False, justify="center", col_space=30
+                                    )
                                 )
                             )
-                        messages.append(power_rail_summary)
-                        priorities.append(get_log_priority(6))
+                            priorities.append(get_log_priority(6))
+                    else:
+                        power_rail_summary = self.format_power_rail_data(
+                            cycle, duration
+                        )
+                        if power_rail_summary:
+                            messages.append(power_rail_summary)
+                            priorities.append(get_log_priority(6))
 
                 debug.append(
                     {"cycle_num": num, "messages": messages, "priorities": priorities}

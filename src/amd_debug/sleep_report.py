@@ -398,7 +398,7 @@ class SleepReport(AmdTool):
                     ]:
                         content = Markup(self.convert_table_dataframe(content))
                     elif self.format == "html":
-                        content = Markup(html.escape(content, quote=False))
+                        content = Markup(html.escape(content.rstrip("\n"), quote=False))
                     messages.append(content)
                     priorities.append(get_log_priority(row[1]))
 

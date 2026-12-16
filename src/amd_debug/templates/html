@@ -80,6 +80,14 @@
             background-color: transparent !important;
         }
 
+        #debugdata div {
+            white-space: pre-wrap;
+        }
+
+        #debugdata table {
+            white-space: normal;
+        }
+
         .○ {
             font-family: "Fira Code", monospace;
             color: #000000;

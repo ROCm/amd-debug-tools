@@ -946,6 +946,7 @@ class TestValidator(unittest.TestCase):
             "ACPI BIOS Error (bug): Something went wrong",
             "Event logged [IO_PAGE_FAULT device=0000:00:0c.0 domain=0x0000 address=0x7e800000 flags=0x0050]",
             "Dispatching Notify on [UBTC] (Device) Value 0x80 (Status Change)",
+            "ACPI: No notify handler for Notify, ignoring (UBTC, 80)",
         ]
 
         # Mock kernel log processing
@@ -971,6 +972,9 @@ class TestValidator(unittest.TestCase):
         mock_record_cycle_data.assert_any_call("Page faults found", "❌")
         mock_record_cycle_data.assert_any_call(
             "Notify devices ['UBTC'] found during suspend", "💤"
+        )
+        mock_record_cycle_data.assert_any_call(
+            "Unhandled notifications for ['UBTC'] found during suspend", "🚦"
         )
 
         # Validate recorded debug messages
@@ -1892,6 +1896,35 @@ class TestValidator(unittest.TestCase):
                 isinstance(f, LowHardwareSleepResidency)
                 for f in self.validator.failures
             )
+        )
+
+    @patch("amd_debug.validator.analysis.os.path.exists", return_value=False)
+    @patch("amd_debug.validator.analysis.print_color")
+    def test_analyze_duration_unhandled_ubtc(self, _mock_print, _mock_exists):
+        """Low hw% with unhandled UBTC notifications -> MissingUcsiDriver"""
+        from amd_debug.failures import MissingUcsiDriver
+
+        t0 = datetime(2025, 1, 1, 0, 0, 0)
+        t1 = t0 + timedelta(seconds=120)
+        self.validator.failures = []
+        self.validator.unhandled_notify = ["UBTC"]
+        self.validator.analyze_duration(t0, t1, requested=60, kernel=110, hw=10)
+        self.assertTrue(
+            any(isinstance(f, MissingUcsiDriver) for f in self.validator.failures)
+        )
+
+    @patch("amd_debug.validator.analysis.print_color")
+    def test_analyze_duration_unhandled_ubtc_good_residency(self, _mock_print):
+        """Good hw% with unhandled UBTC notifications -> no failure"""
+        from amd_debug.failures import MissingUcsiDriver
+
+        t0 = datetime(2025, 1, 1, 0, 0, 0)
+        t1 = t0 + timedelta(seconds=120)
+        self.validator.failures = []
+        self.validator.unhandled_notify = ["UBTC"]
+        self.validator.analyze_duration(t0, t1, requested=60, kernel=115, hw=115)
+        self.assertFalse(
+            any(isinstance(f, MissingUcsiDriver) for f in self.validator.failures)
         )
 
     def test_unlock_session_no_logind(self):

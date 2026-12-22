@@ -173,6 +173,32 @@ class MissingDriver(S0i3Failure):
         )
 
 
+class MissingUcsiDriver(S0i3Failure):
+    """UCSI ACPI device has no driver bound"""
+
+    def __init__(self, loaded=False):
+        super().__init__()
+        self.description = "No driver is handling USB-C connector manager notifications"
+        self.explanation = (
+            "The embedded controller sent notifications for the USB-C "
+            "connector manager (UBTC) that nothing handled. "
+            "Each notification wakes the system, which can result in a "
+            "wakeup storm that prevents the SoC from entering hardware sleep. "
+            ""
+        )
+        if loaded:
+            self.explanation += (
+                "The `ucsi_acpi` driver is available but did not bind to the "
+                "device. Check the kernel log for `ucsi_acpi` probe errors. "
+            )
+        else:
+            self.explanation += (
+                "Be sure that you have enabled CONFIG_TYPEC_UCSI and "
+                "CONFIG_UCSI_ACPI in your kernel. "
+            )
+        self.url = "https://gitlab.freedesktop.org/drm/amd/-/issues/6264"
+
+
 class AcpiBiosError(S0i3Failure):
     """ACPI BIOS errors detected"""
 

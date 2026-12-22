@@ -106,6 +106,7 @@ class SleepValidator(
         self.wakeup_count = {}
         self.page_faults = []
         self.notify_devices = []
+        self.unhandled_notify = []
         self.pci_power_state = {}
         self.cpu_cstates = {}
         self.cpu_cstates_s2idle = False
@@ -176,6 +177,7 @@ class SleepValidator(
         self.acpi_errors = []
         self.active_gpios = []
         self.notify_devices = []
+        self.unhandled_notify = []
         self.page_faults = []
         self.irq1_workaround = False
 

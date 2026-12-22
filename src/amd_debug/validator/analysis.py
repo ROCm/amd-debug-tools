@@ -7,6 +7,7 @@ These are the functions that examine the data captured during a sleep cycle
 to work out what happened.
 """
 
+import os
 import re
 from datetime import timedelta
 
@@ -16,6 +17,7 @@ from amd_debug.failures import (
     IommuPageFault,
     Irq1Workaround,
     LowHardwareSleepResidency,
+    MissingUcsiDriver,
     SpuriousWakeup,
 )
 from amd_debug.kernel import sscanf_bios_args
@@ -89,6 +91,13 @@ class AnalysisHelpers:
                     self.notify_devices += [device]
             priority = 7
 
+        # ACPI: No notify handler for Notify, ignoring (UBTC, 80)
+        if "No notify handler for Notify" in line:
+            device = re.search(r"ignoring \((\w+),", line)
+            if device and device.group(1) not in self.unhandled_notify:
+                self.unhandled_notify += [device.group(1)]
+            priority = 7
+
         self.db.record_debug(line, priority)
 
     def analyze_kernel_log(self):
@@ -135,6 +144,11 @@ class AnalysisHelpers:
             self.db.record_cycle_data(
                 f"Notify devices {self.notify_devices} found during suspend", "💤"
             )
+        if self.unhandled_notify:
+            self.db.record_cycle_data(
+                f"Unhandled notifications for {self.unhandled_notify} found during suspend",
+                "🚦",
+            )
 
     def needs_irq1_workaround(self) -> bool:
         """Check if the platform needs the IRQ1 workaround
@@ -175,6 +189,13 @@ class AnalysisHelpers:
                 self.failures += [
                     LowHardwareSleepResidency(userspace_duration, percent)
                 ]
+                if "UBTC" in self.unhandled_notify:
+                    loaded = os.path.exists(
+                        os.path.join(
+                            "/", "sys", "bus", "platform", "drivers", "ucsi_acpi"
+                        )
+                    )
+                    self.failures += [MissingUcsiDriver(loaded)]
         else:
             symbol = "✅"
         print_color(

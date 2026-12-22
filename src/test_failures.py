@@ -96,6 +96,14 @@ class TestFailures(unittest.TestCase):
             cls.get_description(),
             "The touchpad device has been reported to cause high power consumption and spurious wakeups",
         )
+        cls = amd_debug.failures.MissingUcsiDriver()
+        self.assertEqual(
+            cls.get_description(),
+            "No driver is handling USB-C connector manager notifications",
+        )
+        self.assertIn("CONFIG_UCSI_ACPI", cls.explanation)
+        cls = amd_debug.failures.MissingUcsiDriver(loaded=True)
+        self.assertIn("did not bind", cls.explanation)
         cls = amd_debug.failures.SpuriousWakeup(1, 0)
         self.assertEqual(
             cls.get_description(), "Userspace wasn't asleep at least 0:00:01"

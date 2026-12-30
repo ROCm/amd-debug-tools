@@ -1187,7 +1187,7 @@ class TestValidator(unittest.TestCase):
         patch.stopall()
 
     @patch.object(SleepValidator, "analyze_duration")
-    @patch("amd_debug.validator.core.SleepReport")
+    @patch("amd_debug.sleep_report.SleepReport")
     @patch("amd_debug.validator.core.print_color")
     def test_report_cycle(
         self, mock_print_color, mock_sleep_report, mock_analyze_duration

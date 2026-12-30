@@ -24,7 +24,6 @@ from amd_debug.common import (
 from amd_debug.database import SleepDatabase
 from amd_debug.kernel import get_kernel_log
 from amd_debug.power_rails import PowerRails
-from amd_debug.sleep_report import SleepReport
 from amd_debug.validator.analysis import AnalysisHelpers
 from amd_debug.validator.capture import CaptureHelpers
 from amd_debug.validator.intel import IntelCaptureHelpers
@@ -67,14 +66,14 @@ class SleepValidator(
 ):
     """Class to validate the sleep state"""
 
-    def __init__(self, tool_debug, bios_debug):
+    def __init__(self, tool_debug, bios_debug, db=None):
         log_prefix = "s2idle" if tool_debug else None
         super().__init__(log_prefix)
 
         self.pyudev = Context()
 
         self.kernel_log = get_kernel_log()
-        self.db = SleepDatabase()
+        self.db = db if db is not None else SleepDatabase()
         self.batteries = Batteries()
         self.power_rails = PowerRails()
         self.acpica = AcpicaTracer()
@@ -257,6 +256,8 @@ class SleepValidator(
 
     def report_cycle(self):
         """Report the results of the last cycle"""
+        from amd_debug.sleep_report import SleepReport  # pylint: disable=import-outside-toplevel
+
         print_color(Headers.LastCycleResults, "🗣️")
 
         self.analyze_duration(

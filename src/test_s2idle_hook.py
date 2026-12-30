@@ -42,9 +42,11 @@ class TestSystemdHook(unittest.TestCase):
 
         with patch("amd_debug.prereq.get_validator", return_value=prereq), patch(
             "amd_debug.validator.core.SleepDatabase"
-        ) as new_database, patch("amd_debug.validator.core.get_kernel_log"), patch.object(
-            SleepValidator, "prep", autospec=True, side_effect=prep
-        ), patch("amd_debug.validator.core.toggle_pm_debug") as toggle:
+        ) as new_database, patch(
+            "amd_debug.validator.core.get_kernel_log"
+        ), patch.object(SleepValidator, "prep", autospec=True, side_effect=prep), patch(
+            "amd_debug.validator.core.toggle_pm_debug"
+        ) as toggle:
             main("pre", False)
             main("pre", False)
 
@@ -62,9 +64,9 @@ class TestSystemdHook(unittest.TestCase):
         main = runpy.run_path(HOOK)["main"]
         with patch("amd_debug.prereq.get_validator") as get_validator, patch(
             "amd_debug.validator.core.SleepDatabase"
-        ) as new_database, patch("amd_debug.validator.core.get_kernel_log"), patch.object(
-            SleepValidator, "systemd_post_hook"
-        ) as post:
+        ) as new_database, patch(
+            "amd_debug.validator.core.get_kernel_log"
+        ), patch.object(SleepValidator, "systemd_post_hook") as post:
             main("post", False)
 
         get_validator.assert_not_called()

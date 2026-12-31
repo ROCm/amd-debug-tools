@@ -235,6 +235,8 @@ class AmdTtmTool(AmdTool):
         os.remove(MODPROBE_CONF_PATH)
         print_color(f"Configuration {MODPROBE_CONF_PATH} removed", "🐧")
 
+        regenerate_initramfs()
+
         return maybe_reboot()
 
 

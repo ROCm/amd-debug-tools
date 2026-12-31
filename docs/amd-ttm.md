@@ -27,9 +27,15 @@ Would you like to reboot the system now? (y/n): y
 To revert back to the kernel defaults, run the tool with the `--clear` argument.
 The system must be rebooted for it to take effect and you will be prompted to do this automatically.
 The kernel default (at the time of writing) is system memory / 2.
+If the TTM module is included in the initramfs, the initramfs is regenerated so that the old limit is not applied at the next boot.
 
 ```
 ❯ amd-ttm --clear
 🐧 Configuration /etc/modprobe.d/ttm.conf removed
+🐧 Checking if the initramfs image needs to be regenerated
+🐧 Found initramfs images: ['/boot/initrd.img-6.12.74-amd64']
+○ TTM module is not included in any initramfs image
+○ TTM loads from rootfs; initramfs regeneration not required
+○ Skipping initramfs regeneration
 Would you like to reboot the system now? (y/n): y
 ```

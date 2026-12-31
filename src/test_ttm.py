@@ -263,9 +263,16 @@ class TestAmdTtmTool(unittest.TestCase):
     @mock.patch("amd_debug.ttm.relaunch_sudo", return_value=True)
     @mock.patch("os.remove")
     @mock.patch("amd_debug.ttm.print_color")
+    @mock.patch("amd_debug.ttm.regenerate_initramfs")
     @mock.patch("amd_debug.ttm.maybe_reboot", return_value=True)
     def test_clear_success(
-        self, _mock_reboot, mock_print, mock_remove, _mock_relaunch_sudo, _mock_exists
+        self,
+        _mock_reboot,
+        mock_regenerate,
+        mock_print,
+        mock_remove,
+        _mock_relaunch_sudo,
+        _mock_exists,
     ):
         """Test clear() success path"""
         result = self.tool.clear()
@@ -273,4 +280,75 @@ class TestAmdTtmTool(unittest.TestCase):
         mock_print.assert_any_call(
             "Configuration /etc/modprobe.d/ttm.conf removed", "🐧"
         )
+        mock_regenerate.assert_called_once_with()
+        self.assertTrue(result)
+
+    @mock.patch("os.path.exists", return_value=True)
+    @mock.patch("glob.glob", return_value=["/boot/initrd.img-6.12.74-amd64"])
+    @mock.patch("amd_debug.ttm.relaunch_sudo", return_value=True)
+    @mock.patch("amd_debug.ttm.print_color")
+    @mock.patch("os.remove")
+    @mock.patch("subprocess.run")
+    @mock.patch("amd_debug.ttm.maybe_reboot", return_value=True)
+    def test_clear_ttm_in_initramfs(
+        self,
+        mock_reboot,
+        mock_run,
+        mock_remove,
+        _mock_print,
+        _mock_relaunch_sudo,
+        _mock_glob,
+        _mock_exists,
+    ):
+        """Test clear() regenerates the initramfs after removal and before reboot"""
+        mock_run.return_value.stdout = "kernel/drivers/gpu/drm/ttm/ttm.ko.zst\n"
+        calls = mock.Mock()
+        calls.attach_mock(mock_remove, "remove")
+        calls.attach_mock(mock_run, "run")
+        calls.attach_mock(mock_reboot, "reboot")
+        result = self.tool.clear()
+        self.assertEqual(
+            calls.mock_calls,
+            [
+                mock.call.remove("/etc/modprobe.d/ttm.conf"),
+                mock.call.run(
+                    ["lsinitramfs", "/boot/initrd.img-6.12.74-amd64"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ),
+                mock.call.run(["update-initramfs", "-u"], check=True),
+                mock.call.reboot(),
+            ],
+        )
+        self.assertTrue(result)
+
+    @mock.patch("os.path.exists", return_value=True)
+    @mock.patch("glob.glob", return_value=["/boot/initrd.img-6.12.74-amd64"])
+    @mock.patch("amd_debug.ttm.relaunch_sudo", return_value=True)
+    @mock.patch("amd_debug.ttm.print_color")
+    @mock.patch("os.remove")
+    @mock.patch("subprocess.run")
+    @mock.patch("amd_debug.ttm.maybe_reboot", return_value=True)
+    def test_clear_ttm_not_in_initramfs(
+        self,
+        mock_reboot,
+        mock_run,
+        _mock_remove,
+        mock_print,
+        _mock_relaunch_sudo,
+        _mock_glob,
+        _mock_exists,
+    ):
+        """Test clear() leaves the initramfs alone when it does not contain ttm"""
+        mock_run.return_value.stdout = "kernel/fs/ext4/ext4.ko.zst\n"
+        result = self.tool.clear()
+        mock_run.assert_called_once_with(
+            ["lsinitramfs", "/boot/initrd.img-6.12.74-amd64"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        mock_print.assert_any_call("Skipping initramfs regeneration", "○")
+        mock_reboot.assert_called_once()
         self.assertTrue(result)

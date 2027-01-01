@@ -19,12 +19,13 @@ def main(action, debug):
     except ModuleNotFoundError:
         return
 
-    app = SleepValidator(tool_debug=debug, bios_debug=False)
     if action == "pre":
         prereq = get_validator(tool_debug=debug)
         prereq.capture_once()
+        app = SleepValidator(tool_debug=debug, bios_debug=False, db=prereq.db)
         app.systemd_pre_hook()
     elif action == "post":
+        app = SleepValidator(tool_debug=debug, bios_debug=False)
         app.systemd_post_hook()
 
 

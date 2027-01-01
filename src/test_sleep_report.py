@@ -145,6 +145,17 @@ class TestSleepReport(unittest.TestCase):
         )
         self.assertEqual(len(self.report.failures), 2)
 
+    def test_analyze_duration_longer_than_a_day(self):
+        """Test that the reported duration includes full days."""
+        self.report.analyze_duration(
+            index=0,
+            t0=datetime(2023, 10, 10, 12, 0, 0),
+            t1=datetime(2023, 10, 12, 14, 0, 0),
+            requested=math.nan,
+            hw=50,
+        )
+        self.assertIn("asleep for 2 days, 2:00:00,", self.report.failures[-1][2])
+
     @patch("amd_debug.sleep_report.Environment")
     @patch("amd_debug.sleep_report.FileSystemLoader")
     def test_build_template(self, _mock_fsl, mock_env):
